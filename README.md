@@ -17,8 +17,8 @@ Map（DashMap），后台异步持久化，启动时自动加载回内存。适�
 
 ```toml
 [dependencies]
-mapx = { path = "../mapx-rs" }                          # Map<V>，默认 feature
-mapx = { path = "../mapx-rs", features = ["sync"] }     # 加上 SyncMap<V>
+mapx = "0.1"                                # Map<V>，默认 feature
+mapx = { version = "0.1", features = ["sync"] }   # 加上 SyncMap<V>
 ```
 
 ## 使用

@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2021"
 description = "High performance memory map with disk synchronization"
 license = "MIT"
+repository = "https://github.com/greyireland/mapx-rs"
+readme = "README.md"
+keywords = ["map", "cache", "persistence", "redis", "concurrent"]
+categories = ["caching", "database-implementations", "concurrency"]
 
 [dependencies]
 dashmap = "6"
