@@ -1,0 +1,94 @@
+use std::time::Duration;
+
+use futures_util::StreamExt;
+use redis::aio::MultiplexedConnection;
+use redis::AsyncCommands;
+use tokio::sync::mpsc;
+use tracing::warn;
+
+use super::PubSubStore;
+use crate::Error;
+
+pub struct RedisStore {
+    client: redis::Client,
+    conn: MultiplexedConnection,
+    key: String,
+}
+
+impl RedisStore {
+    pub async fn new(client: redis::Client, key: &str) -> Result<Self, Error> {
+        let conn = client.get_multiplexed_async_connection().await?;
+        Ok(Self {
+            client,
+            conn,
+            key: key.to_string(),
+        })
+    }
+}
+
+impl PubSubStore for RedisStore {
+    async fn set(&self, key: &str, value: &str) -> Result<(), Error> {
+        let mut conn = self.conn.clone();
+        conn.hset::<_, _, _, ()>(&self.key, key, value).await?;
+        Ok(())
+    }
+
+    async fn del(&self, key: &str) -> Result<(), Error> {
+        let mut conn = self.conn.clone();
+        conn.hdel::<_, _, ()>(&self.key, key).await?;
+        Ok(())
+    }
+
+    async fn load_all(&self) -> Result<Vec<(String, String)>, Error> {
+        let mut conn = self.conn.clone();
+        let mut out = Vec::new();
+        let mut iter = conn.hscan::<_, (String, String)>(&self.key).await?;
+        while let Some(item) = iter.next_item().await {
+            out.push(item?);
+        }
+        Ok(out)
+    }
+
+    async fn publish(&self, topic: &str, msg: &str) -> Result<(), Error> {
+        let mut conn = self.conn.clone();
+        conn.publish::<_, _, ()>(topic, msg).await?;
+        Ok(())
+    }
+
+    async fn subscribe(&self, topic: &str) -> Result<mpsc::Receiver<String>, Error> {
+        let (tx, rx) = mpsc::channel(10_000);
+        let client = self.client.clone();
+        let topic = topic.to_string();
+        tokio::spawn(async move {
+            loop {
+                match client.get_async_pubsub().await {
+                    Ok(mut pubsub) => match pubsub.subscribe(&topic).await {
+                        Ok(()) => {
+                            let mut stream = pubsub.on_message();
+                            while let Some(msg) = stream.next().await {
+                                let payload = match msg.get_payload::<String>() {
+                                    Ok(p) => p,
+                                    Err(e) => {
+                                        warn!(err = %e, topic, "bad payload");
+                                        continue;
+                                    }
+                                };
+                                if tx.send(payload).await.is_err() {
+                                    return;
+                                }
+                            }
+                            warn!(topic, "pubsub stream closed, reconnecting");
+                        }
+                        Err(e) => warn!(err = %e, topic, "subscribe err"),
+                    },
+                    Err(e) => warn!(err = %e, topic, "pubsub connect err"),
+                }
+                if tx.is_closed() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        });
+        Ok(rx)
+    }
+}
