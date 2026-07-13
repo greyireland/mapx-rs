@@ -40,11 +40,31 @@ impl PubSubStore for RedisStore {
     }
 
     async fn load_all(&self) -> Result<Vec<(String, String)>, Error> {
+        // Manual HSCAN cursor loop with a large COUNT. The high-level `hscan`
+        // helper uses the default COUNT (10) → ~len/10 round trips, which is
+        // minutes for a 100k-entry map across a high-latency (cross-region) link.
+        // COUNT=10000 streams it in ~len/10000 batches (a handful of round trips)
+        // while keeping each response small enough to dodge the single-response
+        // timeout a full HGETALL hits over the same link.
         let mut conn = self.conn.clone();
         let mut out = Vec::new();
-        let mut iter = conn.hscan::<_, (String, String)>(&self.key).await?;
-        while let Some(item) = iter.next_item().await {
-            out.push(item?);
+        let mut cursor: u64 = 0;
+        loop {
+            let (next, batch): (u64, Vec<String>) = redis::cmd("HSCAN")
+                .arg(&self.key)
+                .arg(cursor)
+                .arg("COUNT")
+                .arg(10000)
+                .query_async(&mut conn)
+                .await?;
+            let mut it = batch.into_iter();
+            while let (Some(k), Some(v)) = (it.next(), it.next()) {
+                out.push((k, v));
+            }
+            cursor = next;
+            if cursor == 0 {
+                break;
+            }
         }
         Ok(out)
     }
