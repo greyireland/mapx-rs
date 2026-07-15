@@ -17,7 +17,13 @@ pub struct RedisStore {
 
 impl RedisStore {
     pub async fn new(client: redis::Client, key: &str) -> Result<Self, Error> {
-        let conn = client.get_multiplexed_async_connection().await?;
+        // redis 默认 response_timeout=500ms / connection_timeout=1s。对跨区(高延迟)
+        // 共享 syncmap:初次全量加载走多轮 HSCAN,单批响应在 ~80ms 链路上会超 500ms
+        // → "redis error: timed out"。放宽到足够大的有界值(仍能在真死链上最终报错重连)。
+        let config = redis::AsyncConnectionConfig::new()
+            .set_connection_timeout(Some(Duration::from_secs(10)))
+            .set_response_timeout(Some(Duration::from_secs(30)));
+        let conn = client.get_multiplexed_async_connection_with_config(&config).await?;
         Ok(Self {
             client,
             conn,
