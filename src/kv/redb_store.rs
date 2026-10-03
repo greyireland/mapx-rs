@@ -6,6 +6,7 @@ use super::Store;
 use crate::Error;
 
 const TABLE: TableDefinition<&[u8], &[u8]> = TableDefinition::new("default");
+const CACHE_BYTES: usize = 16 << 20;
 
 pub struct RedbStore {
     db: Database,
@@ -14,7 +15,7 @@ pub struct RedbStore {
 
 impl RedbStore {
     pub fn new(path: impl AsRef<Path>, fsync: bool) -> Result<Self, Error> {
-        let db = Database::create(path).map_err(redb::Error::from)?;
+        let db = Database::builder().set_cache_size(CACHE_BYTES).create(path).map_err(redb::Error::from)?;
         let txn = db.begin_write().map_err(redb::Error::from)?;
         txn.open_table(TABLE).map_err(redb::Error::from)?;
         txn.commit().map_err(redb::Error::from)?;
